@@ -30,6 +30,13 @@ const ICON_SIZE = px(80) // the tile
 // the screen with 3 rows (Zepp: a card no taller than one screen)
 const TILE_RADIUS = ICON_SIZE / 2
 const CARD_ICON = Math.floor((ICON_SIZE - px(2)) / Math.SQRT2)
+// An unknown state (not seen for CARD_STATE_FRESH_MS) says so: a "?" inside
+// the circle, under a smaller icon raised to make room (its corners still in
+// the circle). It was a tile with no ring, hard to tell from one that is off
+// (a grey ring): the user chose this among six places for a "?"
+const UNKNOWN_ICON = Math.round(ICON_SIZE * 44 / 80)
+const UNKNOWN_RAISE = Math.round(ICON_SIZE * 7 / 80)
+const UNKNOWN_FILL = 0x444444 // darker than off (COLORS.lightOff)
 const TEXT_SIZE = px(18)
 const TEXT_H = (TEXT_SIZE + px(8)) * 2  // Enough for 2 lines of text
 const BUTTON_H = ICON_SIZE + TEXT_H  // 80 + 52
@@ -264,18 +271,20 @@ AppWidget({
       radius: TILE_RADIUS,
       color: COLORS.lightBg
     }))
-    const ix = x + Math.round((ICON_SIZE - CARD_ICON) / 2)
-    const iy = y + Math.round((ICON_SIZE - CARD_ICON) / 2)
     const fresh = typeof shortcut.at === 'number' && Date.now() - shortcut.at < CARD_STATE_FRESH_MS
     const isOn = fresh && shortcut.ison === true
     const isOff = fresh && shortcut.ison === false
+    const unknown = !isOn && !isOff
+    const size = unknown ? UNKNOWN_ICON : CARD_ICON
+    const ix = x + Math.round((ICON_SIZE - size) / 2)
+    const iy = y + Math.round((ICON_SIZE - size) / 2) - (unknown ? UNKNOWN_RAISE : 0)
     passThrough(this.createTrackedWidget(widget.FILL_RECT, {
-      x: ix + 1, y: iy + 1, w: CARD_ICON - 2, h: CARD_ICON - 2,
-      color: isOn && shortcut.color !== undefined ? shortcut.color : COLORS.lightOff
+      x: ix + 1, y: iy + 1, w: size - 2, h: size - 2,
+      color: isOn && shortcut.color !== undefined ? shortcut.color : unknown ? UNKNOWN_FILL : COLORS.lightOff
     }))
     passThrough(this.createTrackedWidget(widget.IMG, {
-      x: ix, y: iy, w: CARD_ICON, h: CARD_ICON,
-      auto_scale: CARD_ICON !== ICON_IMAGE_SIZE,
+      x: ix, y: iy, w: size, h: size,
+      auto_scale: size !== ICON_IMAGE_SIZE,
       // A light: its model's icon; a group: its room / zone class's
       src: shortcut.kind === 'group' ? getGroupIconPath(shortcut.groupClass || 'Other') : `icons/${lightIconName(shortcut)}.png`
     }))
@@ -287,6 +296,18 @@ AppWidget({
         // Off: a mid grey (#444444 vanished on the #333333 tile), so off reads
         // apart from an unknown state (no ring)
         color: isOn ? COLORS.success : CARD_OFF_RING
+      }))
+    }
+    if (unknown) {
+      // The "?" in the circle's lower part, under the raised icon
+      const qh = Math.round(ICON_SIZE * 22 / 80)
+      passThrough(this.createTrackedWidget(widget.TEXT, {
+        x, y: y + Math.round(ICON_SIZE * 65 / 80) - Math.round(qh / 2), w: ICON_SIZE, h: qh,
+        text: '?',
+        text_size: Math.round(ICON_SIZE * 18 / 80),
+        color: COLORS.text,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V
       }))
     }
     // On top, the tap: clear, a dark disc while pressed (tools/
