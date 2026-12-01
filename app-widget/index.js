@@ -33,10 +33,10 @@ const CARD_ICON = Math.floor((ICON_SIZE - px(2)) / Math.SQRT2)
 // An unknown state (not seen for CARD_STATE_FRESH_MS) says so: a "?" inside
 // the circle, under a smaller icon raised to make room (its corners still in
 // the circle). It was a tile with no ring, hard to tell from one that is off
-// (a grey ring): the user chose this among six places for a "?"
+// (a grey ring): the user chose this among six places for a "?". The icon
+// keeps the grey of off: darker (#444), smaller, it was hard to make out
 const UNKNOWN_ICON = Math.round(ICON_SIZE * 44 / 80)
 const UNKNOWN_RAISE = Math.round(ICON_SIZE * 7 / 80)
-const UNKNOWN_FILL = 0x444444 // darker than off (COLORS.lightOff)
 const TEXT_SIZE = px(18)
 const TEXT_H = (TEXT_SIZE + px(8)) * 2  // Enough for 2 lines of text
 const BUTTON_H = ICON_SIZE + TEXT_H  // 80 + 52
@@ -280,7 +280,7 @@ AppWidget({
     const iy = y + Math.round((ICON_SIZE - size) / 2) - (unknown ? UNKNOWN_RAISE : 0)
     passThrough(this.createTrackedWidget(widget.FILL_RECT, {
       x: ix + 1, y: iy + 1, w: size - 2, h: size - 2,
-      color: isOn && shortcut.color !== undefined ? shortcut.color : unknown ? UNKNOWN_FILL : COLORS.lightOff
+      color: isOn && shortcut.color !== undefined ? shortcut.color : COLORS.lightOff
     }))
     passThrough(this.createTrackedWidget(widget.IMG, {
       x: ix, y: iy, w: size, h: size,
