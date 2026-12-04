@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.2
+
+### Better
+- **Shortcut card: a state not seen for 10 minutes** now shows as it was
+  last seen (its ring, its color), faded, with a "?": what it was, and that it
+  may have changed meanwhile.
+- **Shortcut card opens faster**: it is drawn again only when something it
+  shows has changed (about 25 ms instead of 150–190 ms each time it appears).
+
+### Fixed
+- The shortcut card took a little more memory each time it appeared.
+- After the shortcut card was emptied from a light's page, it could still
+  show the old shortcuts.
+
 ## 1.1.1
 
 ### Fixed
