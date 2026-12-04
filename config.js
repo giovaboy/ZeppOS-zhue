@@ -29,7 +29,7 @@ export const logsEnabled = () => LOG_LEVEL !== 'off'
 // line of the Logs box there too (../_shared/tools/log-sink.py writes them to
 // ../_shared/device-logs/zhue-<watch>.log). Only with the Logs box on (not
 // with 'off'). Never in a build for the store: false there
-export const LOG_TO_PC = true
+export const LOG_TO_PC = false
 export const logsToPc = () => LOG_TO_PC && logsEnabled()
 
 // The bridge's address in the Logs box, and the phone's console: developer
