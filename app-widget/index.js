@@ -30,13 +30,11 @@ const ICON_SIZE = px(80) // the tile
 // the screen with 3 rows (Zepp: a card no taller than one screen)
 const TILE_RADIUS = ICON_SIZE / 2
 const CARD_ICON = Math.floor((ICON_SIZE - px(2)) / Math.SQRT2)
-// An unknown state (not seen for CARD_STATE_FRESH_MS) says so: a "?" inside
-// the circle, under a smaller icon raised to make room (its corners still in
-// the circle). It was a tile with no ring, hard to tell from one that is off
-// (a grey ring): the user chose this among six places for a "?". The icon
-// keeps the grey of off: darker (#444), smaller, it was hard to make out
-const UNKNOWN_ICON = Math.round(ICON_SIZE * 44 / 80)
-const UNKNOWN_RAISE = Math.round(ICON_SIZE * 7 / 80)
+// An old state (not seen for CARD_STATE_FRESH_MS): the tile as last seen
+// (its ring, its color), faded under a veil (card-tile-faded.png), and a "?"
+// in the circle's lower part. It was a tile with no ring, hard to tell from
+// one that is off; then a smaller, darker icon over a "?", hard to make out.
+// The user chose this among several previews
 const TEXT_SIZE = px(18)
 const TEXT_H = (TEXT_SIZE + px(8)) * 2  // Enough for 2 lines of text
 const BUTTON_H = ICON_SIZE + TEXT_H  // 80 + 52
@@ -108,7 +106,9 @@ function drawKey(entries) {
   const now = Date.now()
   return JSON.stringify(entries.map((s) => {
     const fresh = isFresh(s, now)
-    const state = fresh && s.ison === true ? `on ${s.color}` : fresh && s.ison === false ? 'off' : '?'
+    // An old state shows too, faded: it is part of what is drawn
+    const last = s.ison === true ? `on ${s.color}` : s.ison === false ? 'off' : ''
+    const state = fresh ? last : `? ${last}`
     return [s.kind || 'light', s.lightId ?? s.groupId, s.name || s.lightName || '', tileIcon(s), state]
   }))
 }
@@ -303,13 +303,14 @@ AppWidget({
       radius: TILE_RADIUS,
       color: COLORS.lightBg
     }))
+    // The state as last seen, and whether it is still fresh
     const fresh = isFresh(shortcut, Date.now())
-    const isOn = fresh && shortcut.ison === true
-    const isOff = fresh && shortcut.ison === false
-    const unknown = !isOn && !isOff
-    const size = unknown ? UNKNOWN_ICON : CARD_ICON
+    const isOn = shortcut.ison === true
+    const isOff = shortcut.ison === false
+    const unknown = !fresh
+    const size = CARD_ICON
     const ix = x + Math.round((ICON_SIZE - size) / 2)
-    const iy = y + Math.round((ICON_SIZE - size) / 2) - (unknown ? UNKNOWN_RAISE : 0)
+    const iy = y + Math.round((ICON_SIZE - size) / 2)
     passThrough(this.createTrackedWidget(widget.FILL_RECT, {
       x: ix + 1, y: iy + 1, w: size - 2, h: size - 2,
       color: isOn && shortcut.color !== undefined ? shortcut.color : COLORS.lightOff
@@ -325,13 +326,13 @@ AppWidget({
         ...box,
         radius: TILE_RADIUS,
         line_width: px(3),
-        // Off: a mid grey (#444444 vanished on the #333333 tile), so off reads
-        // apart from an unknown state (no ring)
+        // Off: a mid grey (#444444 vanished on the #333333 tile)
         color: isOn ? COLORS.success : CARD_OFF_RING
       }))
     }
     if (unknown) {
-      // The "?" in the circle's lower part, under the raised icon
+      // Faded, the "?" over it in the circle's lower part
+      passThrough(this.createTrackedWidget(widget.IMG, { ...box, src: 'card-tile-faded.png' }))
       const qh = Math.round(ICON_SIZE * 22 / 80)
       passThrough(this.createTrackedWidget(widget.TEXT, {
         x, y: y + Math.round(ICON_SIZE * 65 / 80) - Math.round(qh / 2), w: ICON_SIZE, h: qh,
