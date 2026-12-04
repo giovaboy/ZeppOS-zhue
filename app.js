@@ -3,9 +3,10 @@ import { writeFileSync, readFileSync, statSync, rmSync } from '@zos/fs'
 import { log } from '@zos/utils'
 import { Screen } from '@zos/sensor'
 import { resetDropWristScreenOff, resetPalmScreenOff } from '@zos/display'
+import { getDeviceInfo } from '@zos/device'
 import { DEFAULT_USER_SETTINGS } from './utils/constants.js'
 import { getLogger } from './utils/logger.js'
-import { logs, LOG_LEVEL } from './config.js'
+import { logs, logsToPc, LOG_LEVEL } from './config.js'
 
 const logger = getLogger('zhue-app')
 const TTL = 1000 * 5 // 5 seconds
@@ -24,6 +25,8 @@ const LOG_TRACE = logs('trace')
 const LOG_INFO = logs('info')
 // false only with LOG_LEVEL 'off' (public releases): no line leaves the watch
 const LOG_WARN = logs('warn')
+// Lines to the PC (config.js LOG_TO_PC): the batches name the watch
+const LOG_PC = logsToPc()
 // Watch lines waiting at most for the phone (the oldest are dropped)
 const REMOTE_LOG_MAX = 100
 // A batch unanswered this long is taken as lost: its lines go again. ZML
@@ -179,11 +182,32 @@ App(
       const batch = { lines, at: Date.now() }
       this._remoteLogSending = batch
       let sent
-      try { sent = this.request({ method: 'debug.deviceLog', params: { entries: lines } }) } catch (e) { sent = Promise.reject(e) }
+      const params = { entries: lines }
+      if (LOG_PC) params.device = this._deviceTag()
+      try { sent = this.request({ method: 'debug.deviceLog', params }) } catch (e) { sent = Promise.reject(e) }
       Promise.resolve(sent).then(
         () => { if (this._remoteLogSending === batch) { this._remoteLogSending = null; this._flushRemoteLog() } },
         () => { if (this._remoteLogSending === batch) { this._remoteLogSending = null; this._remoteLog.unshift(...lines) } },
       )
+    },
+
+    // Lines to the PC (config.js LOG_TO_PC): which watch they come from, for
+    // the PC to keep one file per watch: its model and the end of its uuid
+    // (getDeviceInfo; the uuid from API 4.2, the model alone before), e.g.
+    // amazfit-cheetah-2-ultra-a1b2c3. Only the file's name: the uuid isn't
+    // logged
+    _deviceTag() {
+      if (this._devTag === undefined) {
+        let tag = ''
+        try {
+          const info = getDeviceInfo() || {}
+          const model = String(info.deviceName ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+          const id = String(info.uuid || '').replace(/[^A-Za-z0-9]/g, '').slice(-6).toLowerCase()
+          tag = [model, id].filter(Boolean).join('-')
+        } catch (e) {}
+        this._devTag = tag
+      }
+      return this._devTag
     },
 
     // The lines not confirmed by the phone (waiting, or in a batch still

@@ -1,8 +1,8 @@
 import { BaseSideService, settingsLib } from '@zeppos/zml/base-side'
 import { DEFAULT_USER_SETTINGS, HUE_RANGE, SAT_RANGE, BRI_RANGE, PRESET_TYPES, xyBriToRgb } from '../utils/constants.js'
 import { DEMO_DATA } from './demo-data.js'
-import { logs, logsPrivate, logsEnabled, LOG_LEVEL } from '../config.js'
-import { LOG_KEY, LOG_MAX, scrubLog, requestForLog } from './log.js'
+import { logs, logsPrivate, logsEnabled, logsToPc, LOG_LEVEL } from '../config.js'
+import { LOG_KEY, LOG_MAX, LOG_SINK_KEY, LOG_SINK_APP, LOG_SINK_DEVICE_KEY, scrubLog, requestForLog } from './log.js'
 import { errorText, sizeText } from '../utils/log-text.js'
 
 const BRIDGE_IP_KEY = 'hue_bridge_ip'
@@ -60,10 +60,83 @@ function writeLines(msgs) {
       const line = `${ts} ${scrubLog(msg, s)}`
       if (logsPrivate()) console.log(line)
       lines.push(line)
+      toPc(line)
     }
     if (lines.length > LOG_MAX) lines.splice(0, lines.length - LOG_MAX)
     settingsLib.setItem(LOG_KEY, JSON.stringify(lines))
   } catch (e) { /* never throw from the logger */ }
+}
+
+// ── Lines to the PC (shared rule, logging.md "Lines to the PC"; config.js
+// LOG_TO_PC): with an address in LOG_SINK_KEY, each line stored goes to it as
+// well, as it is in the box (scrubbed, with the phone's time), one POST at a
+// time, to <address>/zhue-<watch>. Lines the PC didn't take wait for the next
+// POST (the last LOG_MAX); the box says once when the PC stops taking them
+// and once when it takes them again
+const sink = { waiting: [], sending: false, failing: false }
+
+function sinkUrl() {
+  if (!logsToPc()) return ''
+  const url = String(settingsLib.getItem(LOG_SINK_KEY) || '').trim().replace(/\/+$/, '')
+  return /^https?:\/\/\S+$/i.test(url) ? url : ''
+}
+
+function toPc(line) {
+  if (!sinkUrl()) { sink.waiting = []; return }
+  sink.waiting.push(line)
+  if (sink.waiting.length > LOG_MAX) sink.waiting.splice(0, sink.waiting.length - LOG_MAX)
+  // Once the batch being stored (writeLines) is all there: one POST for it
+  setTimeout(sendToPc, 0)
+}
+
+async function sendToPc() {
+  const url = sinkUrl()
+  if (sink.sending || !url || !sink.waiting.length) return
+  const lines = sink.waiting.splice(0)
+  sink.sending = true
+  const t0 = Date.now()
+  let why = ''
+  try {
+    const device = settingsLib.getItem(LOG_SINK_DEVICE_KEY)
+    const res = await fetch({
+      url: `${url}/${LOG_SINK_APP}${device ? `-${device}` : ''}`,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines })
+    })
+    const status = res && res.status
+    if (!(status >= 200 && status < 300)) why = `HTTP ${status}`
+  } catch (e) { why = errorText(e) }
+  sink.sending = false
+  if (!why) {
+    if (sink.failing) { sink.failing = false; writeLog(`[log] the PC takes the lines again (${lines.length} sent)`) }
+    sendToPc()
+    return
+  }
+  sink.waiting.unshift(...lines)
+  if (sink.waiting.length > LOG_MAX) sink.waiting.splice(0, sink.waiting.length - LOG_MAX)
+  if (!sink.failing) {
+    sink.failing = true
+    writeLog(`[log] the PC didn't take ${lines.length} lines after ${Date.now() - t0}ms: ${why}; they go with the next ones`)
+  }
+}
+
+// The PC's address set in the settings page: the box so far goes first, then
+// every new line
+function pcAddressChanged() {
+  sink.failing = false
+  if (!sinkUrl()) { sink.waiting = []; writeLog('[log] lines to the PC: off'); return }
+  let stored = []
+  try { stored = JSON.parse(settingsLib.getItem(LOG_KEY) || '[]') || [] } catch (e) {}
+  sink.waiting = stored.slice(-LOG_MAX)
+  writeLog(`[log] lines to the PC: on, the box's ${stored.length} lines first`)
+}
+
+// The watch the lines come from (app.js _deviceTag): its file on the PC from
+// now on
+function noteWatch(device) {
+  if (!logsToPc() || !/^[a-z0-9-]{1,34}$/.test(device || '')) return
+  if (device !== settingsLib.getItem(LOG_SINK_DEVICE_KEY)) settingsLib.setItem(LOG_SINK_DEVICE_KEY, device)
 }
 // The watch sends its lines as [run, number, text] and sends a batch again
 // when its answer doesn't come back (answers are lost across a page change):
@@ -1635,7 +1708,8 @@ AppSideService(
       // The Logs box's own writes: no line about them (each line would
       // write the store again). Keys 'ui_*' are the settings page's own
       // (its two-tap confirms): nothing to do here
-      if (key === LOG_KEY || String(key).startsWith('ui_')) return
+      if (key === LOG_KEY || key === LOG_SINK_DEVICE_KEY || String(key).startsWith('ui_')) return
+      if (key === LOG_SINK_KEY) { if (logsToPc()) pcAddressChanged(); return }
       clog('Settings changed:', key)
       // Values stay out: the bridge key and address are among them
       if (key === DEMO_MODE) plog(`[settings] demo mode ${newValue === 'true' || newValue === true ? 'on' : 'off'}`)
@@ -1696,6 +1770,7 @@ AppSideService(
     onRequest(req, reply) {
       // The watch's lines for the Logs box: stored, never logged themselves
       if (req.method === 'debug.deviceLog') {
+        noteWatch(req.params && req.params.device)
         writeLines(freshWatchLines((req.params && req.params.entries) || []))
         reply(null, {})
         return

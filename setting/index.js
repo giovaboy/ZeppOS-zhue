@@ -1,7 +1,7 @@
 import { gettext } from 'i18n'
 import { DEFAULT_PRESETS, PRESET_TYPES, DEFAULT_USER_SETTINGS, comparePresets } from '../utils/constants'
-import { LOG_KEY } from '../app-side/log.js'
-import { logsEnabled } from '../config.js'
+import { LOG_KEY, LOG_SINK_KEY } from '../app-side/log.js'
+import { logsEnabled, logsToPc } from '../config.js'
 import { LOGO_SRC, LOGO_WIDTH, LOGO_HEIGHT } from './logo'
 
 // The wordmark's width on the page; its height follows (tools/gen-settings-logo.cjs)
@@ -261,6 +261,21 @@ AppSettingsPage({
             onChange: () => {} // read-only: the box is there to be copied
           }),
           column([button(gettext('LOGS_CLEAR'), 'control', () => storage.removeItem(LOG_KEY))], { marginTop: '12px' })
+        ] : []),
+        // Every line to the PC as well (../_shared/tools/log-sink.py on it):
+        // its address, http://<LAN address>:8787; empty: off. Developer
+        // builds only (config.js LOG_TO_PC, false for the store): English
+        // only, not translated
+        ...(logsToPc() ? [
+          TextInput({
+            label: 'Send to the PC',
+            value: storage.getItem(LOG_SINK_KEY) || '',
+            placeholder: 'http://192.168.1.20:8787',
+            labelStyle: { fontSize: FONT.caption, color: C.textSecondary, marginTop: '16px' },
+            subStyle: { fontSize: FONT.mono, fontFamily: 'monospace', color: C.text },
+            onChange: (value) => storage.setItem(LOG_SINK_KEY, String(value || '').trim())
+          }),
+          note('The lines in the box, then every new one, also go to this address while the phone runs the app (log-sink.py on the PC). Empty: off.', C.textSecondary, { fontSize: FONT.caption, marginTop: '6px' })
         ] : [])
       ])] : []),
 

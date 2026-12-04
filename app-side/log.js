@@ -6,6 +6,14 @@ import { logsPrivate } from '../config.js'
 
 export const LOG_KEY = 'app_log'
 export const LOG_MAX = 200
+// Lines to the PC (config.js LOG_TO_PC): the PC's address, from the settings
+// page's Logs card (http://<LAN address>:8787; '' or missing: none)...
+export const LOG_SINK_KEY = 'log_sink'
+// ...the app's name in the PC's files, <app>-<watch>.log...
+export const LOG_SINK_APP = 'zhue'
+// ...and the watch the lines come from (its model and the end of its uuid,
+// sent with its log batches); the phone's own lines go to the last watch's
+export const LOG_SINK_DEVICE_KEY = 'log_sink_device'
 
 // "a local address" / "a remote address" for a URL or a bare host, by its host
 export function addressForLog(url) {

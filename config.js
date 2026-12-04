@@ -24,6 +24,14 @@ export const logs = (level) => LEVELS[level] >= LEVELS[LOG_LEVEL]
 // The Logs box and the watch → phone lines exist in this build
 export const logsEnabled = () => LOG_LEVEL !== 'off'
 
+// Lines to the PC (shared rule, logging.md "Lines to the PC"): the settings
+// page's Logs card takes the PC's address, and the side service sends every
+// line of the Logs box there too (../_shared/tools/log-sink.py writes them to
+// ../_shared/device-logs/zhue-<watch>.log). Only with the Logs box on (not
+// with 'off'). Never in a build for the store: false there
+export const LOG_TO_PC = true
+export const logsToPc = () => LOG_TO_PC && logsEnabled()
+
 // The bridge's address in the Logs box, and the phone's console: developer
 // builds with trace only. The bridge key (hue_username): never, in any build
 // (see app-side/log.js scrubLog)
