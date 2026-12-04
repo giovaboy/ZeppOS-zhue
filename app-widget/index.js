@@ -91,12 +91,27 @@ function recalculateLayout() {
   })
 }
 
+// The card's widgets, to delete them. A module variable: kept in the card's
+// options (`widgets: []`), `this.widgets = []` in clearAllWidgets didn't
+// empty the list read afterwards: it grew by every widget at each show (19,
+// 38 … 114), the deleting 12 → 40 ms, the module +2 KB a show (memory test,
+// 2026-12-04)
+let cardWidgets = []
+
+// What the card shows (drawKey): drawn again only when it changes. Each show
+// (onResume) deleted and drew everything again: 153-191 ms, ~120 of them the
+// drawing (19 widgets, 3 entries), the card being on screen meanwhile
+let drawnKey = ''
+
+// An entry's state counts while confirmed less than CARD_STATE_FRESH_MS ago;
+// older, it shows as unknown
+const isFresh = (s, now) => typeof s.at === 'number' && now - s.at < CARD_STATE_FRESH_MS
+
 AppWidget({
   state: {
     shortcuts: [...DEFAULT_WIDGET_SHORTCUTS],
     configuredShortcuts: [],
   },
-  widgets: [],
 
   build() {
     logger.debug('Widget build')
@@ -105,51 +120,31 @@ AppWidget({
 
     // Load shortcuts from device localStorage
     const tRead = Date.now()
-    this.loadShortcuts()
+    const key = this.loadShortcuts()
     const readMs = Date.now() - tRead
-
-    // Filter configured shortcuts
-    // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
-    this.state.configuredShortcuts = this.state.shortcuts.filter(s => s && (s.lightId != null || s.groupId != null))
 
     logger.debug('Configured shortcuts:', this.state.configuredShortcuts.length)
 
-    // Calculate dynamic height and set it
-    const widgetHeight = this.calculateWidgetHeight()
-    setAppWidgetSize({ h: widgetHeight })
-
-    logger.debug('Widget height set to:', widgetHeight)
-
     // Render UI
     const tDraw = Date.now()
-    this.render()
-    if (probe) cardProbe(`build in ${Date.now() - t0}ms (localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${this.widgets.length} widgets, ${this.state.configuredShortcuts.length} shortcuts)`, { withPerf: true })
+    this.draw(key)
+    if (probe) cardProbe(`build in ${Date.now() - t0}ms (localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${cardWidgets.length} widgets, ${this.state.configuredShortcuts.length} shortcuts)`, { withPerf: true })
   },
 
+  // The entries again (the app may have changed them, or their states): drawn
+  // again only if what the card shows changed
   onResume() {
     logger.debug('Widget onResume')
     const t0 = Date.now()
-    this.clearAllWidgets()
-    const clearMs = Date.now() - t0
-    recalculateLayout()
-
-    // Reload shortcuts (might have changed)
-    const tRead = Date.now()
-    this.loadShortcuts()
-    const readMs = Date.now() - tRead
-
-    // Recalculate configured shortcuts
-    // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
-    this.state.configuredShortcuts = this.state.shortcuts.filter(s => s && (s.lightId != null || s.groupId != null))
-
-    // Recalculate height
-    const widgetHeight = this.calculateWidgetHeight()
-    setAppWidgetSize({ h: widgetHeight })
-
-    // Re-render
+    const key = this.loadShortcuts()
+    const readMs = Date.now() - t0
+    if (key === drawnKey && cardWidgets.length) {
+      if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (localStorage read ${readMs}ms, unchanged: not drawn again, ${cardWidgets.length} widgets)`)
+      return
+    }
     const tDraw = Date.now()
-    this.render()
-    if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (clear ${clearMs}ms, localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${this.widgets.length} widgets)`)
+    this.draw(key)
+    if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (localStorage read ${readMs}ms, changed: draw ${Date.now() - tDraw}ms with the clearing, ${cardWidgets.length} widgets)`)
   },
 
   // Memory test only (config.js MEMORY_PROBE, TEMPORARY)
@@ -157,22 +152,43 @@ AppWidget({
     cardProbe('onPause')
   },
 
+  // Everything deleted and drawn again for `key` (drawKey)
+  draw(key) {
+    this.clearAllWidgets()
+    recalculateLayout()
+    const widgetHeight = this.calculateWidgetHeight()
+    setAppWidgetSize({ h: widgetHeight })
+    logger.debug('Widget height set to:', widgetHeight)
+    this.render()
+    drawnKey = key
+  },
+
+  // The entries from localStorage into state (none stored: an empty card),
+  // and what the card shows of them: the stored text, and which entries'
+  // states are still fresh (one turns unknown with time alone)
   loadShortcuts() {
+    let stored = null
     try {
-      const stored = localStorage.getItem(WIDGET_SHORTCUTS_KEY)
-      if (stored) {
-        const parsed = JSON.parse(stored)
-        if (Array.isArray(parsed)) {
-          while (parsed.length < MAX_WIDGET_SHORTCUTS) {
-            parsed.push({ lightId: null, lightName: null })
-          }
-          this.state.shortcuts = parsed.slice(0, MAX_WIDGET_SHORTCUTS)
-          logger.debug('Widget: Loaded shortcuts:', this.state.shortcuts.length)
+      stored = localStorage.getItem(WIDGET_SHORTCUTS_KEY)
+      const parsed = stored ? JSON.parse(stored) : null
+      if (Array.isArray(parsed)) {
+        while (parsed.length < MAX_WIDGET_SHORTCUTS) {
+          parsed.push({ lightId: null, lightName: null })
         }
+        this.state.shortcuts = parsed.slice(0, MAX_WIDGET_SHORTCUTS)
+        logger.debug('Widget: Loaded shortcuts:', this.state.shortcuts.length)
+      } else if (!stored) {
+        // Emptied from a light's page (held BACK): the card kept the
+        // entries it had read before
+        this.state.shortcuts = DEFAULT_WIDGET_SHORTCUTS.map((s) => ({ ...s }))
       }
     } catch (e) {
       logger.error('Widget: Failed to load shortcuts:', e)
     }
+    // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
+    this.state.configuredShortcuts = this.state.shortcuts.filter(s => s && (s.lightId != null || s.groupId != null))
+    const now = Date.now()
+    return `${stored || ''}|${this.state.configuredShortcuts.map((s) => (isFresh(s, now) ? 1 : 0)).join('')}`
   },
 
   calculateWidgetHeight() {
@@ -295,7 +311,7 @@ AppWidget({
       radius: TILE_RADIUS,
       color: COLORS.lightBg
     }))
-    const fresh = typeof shortcut.at === 'number' && Date.now() - shortcut.at < CARD_STATE_FRESH_MS
+    const fresh = isFresh(shortcut, Date.now())
     const isOn = fresh && shortcut.ison === true
     const isOff = fresh && shortcut.ison === false
     const unknown = !isOn && !isOff
@@ -367,23 +383,26 @@ AppWidget({
   },
 
   clearAllWidgets() {
-    this.widgets.forEach(w => {
+    const widgets = cardWidgets
+    cardWidgets = []
+    widgets.forEach(w => {
       try { deleteWidget(w) } catch (e) {
         logger.error('Del widget err', e)
       }
     })
-    this.widgets = []
   },
 
   createTrackedWidget(type, props) {
     const w = createWidget(type, props)
-    this.widgets.push(w)
+    cardWidgets.push(w)
     return w
   },
 
   onDestroy() {
     logger.debug('Widget: onDestroy')
     this.clearAllWidgets()
+    // Built again, the card draws in full
+    drawnKey = ''
     cardProbe('onDestroy')
   }
 })
