@@ -6,8 +6,16 @@ import { px } from '@zos/utils'
 import { getText } from '@zos/i18n'
 import { COLORS, MAX_WIDGET_SHORTCUTS, WIDGET_SHORTCUTS_KEY, DEFAULT_WIDGET_SHORTCUTS, lightIconName, ICON_IMAGE_SIZE, CARD_STATE_FRESH_MS, getGroupIconPath, btnPressColor } from '../utils/constants'
 import { getLogger } from '../utils/logger.js'
+import { MEMORY_PROBE } from '../config.js'
+import { createMemoryProbe } from '../utils/memory.js'
 
 const logger = getLogger('zhue-app-widget')
+
+// Memory test (config.js MEMORY_PROBE, TEMPORARY): the card can't reach the
+// phone, its lines wait in a file the app sends at its next probe
+const probe = MEMORY_PROBE ? createMemoryProbe() : null
+const cardProbe = (where, opts) => { if (probe) probe.keep(probe.line('card', where, opts)) }
+cardProbe('module loaded')
 let { w: WIDGET_W, radius: WIDGET_RADIUS } = getAppWidgetSize()
 
 // Layout constants
@@ -92,10 +100,13 @@ AppWidget({
 
   build() {
     logger.debug('Widget build')
+    const t0 = Date.now()
     recalculateLayout()
 
     // Load shortcuts from device localStorage
+    const tRead = Date.now()
     this.loadShortcuts()
+    const readMs = Date.now() - tRead
 
     // Filter configured shortcuts
     // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
@@ -110,16 +121,22 @@ AppWidget({
     logger.debug('Widget height set to:', widgetHeight)
 
     // Render UI
+    const tDraw = Date.now()
     this.render()
+    if (probe) cardProbe(`build in ${Date.now() - t0}ms (localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${this.widgets.length} widgets, ${this.state.configuredShortcuts.length} shortcuts)`, { withPerf: true })
   },
 
   onResume() {
     logger.debug('Widget onResume')
+    const t0 = Date.now()
     this.clearAllWidgets()
+    const clearMs = Date.now() - t0
     recalculateLayout()
 
     // Reload shortcuts (might have changed)
+    const tRead = Date.now()
     this.loadShortcuts()
+    const readMs = Date.now() - tRead
 
     // Recalculate configured shortcuts
     // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
@@ -130,7 +147,14 @@ AppWidget({
     setAppWidgetSize({ h: widgetHeight })
 
     // Re-render
+    const tDraw = Date.now()
     this.render()
+    if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (clear ${clearMs}ms, localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${this.widgets.length} widgets)`)
+  },
+
+  // Memory test only (config.js MEMORY_PROBE, TEMPORARY)
+  onPause() {
+    cardProbe('onPause')
   },
 
   loadShortcuts() {
@@ -360,5 +384,6 @@ AppWidget({
   onDestroy() {
     logger.debug('Widget: onDestroy')
     this.clearAllWidgets()
+    cardProbe('onDestroy')
   }
 })
