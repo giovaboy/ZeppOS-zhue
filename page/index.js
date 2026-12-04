@@ -53,8 +53,6 @@ Page(
 
     build() {
       logger.log('Building index page')
-      // Memory test (config.js MEMORY_PROBE, TEMPORARY)
-      app.memProbe('index shown')
       keepScreenOn('index')
       this.checkBluetoothConnection()
     },
@@ -276,8 +274,6 @@ Page(
 
     onDestroy() {
       logger.debug('index page onDestroy')
-      // Memory test: when the page under groups goes (at the exit, or later)
-      app.memProbe('index closed')
       this.stopBluetoothMonitoring()
       this.clearAllWidgets()
       // Cancel all ongoing operations in app-side

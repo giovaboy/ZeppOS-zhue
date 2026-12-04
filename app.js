@@ -6,8 +6,7 @@ import { resetDropWristScreenOff, resetPalmScreenOff } from '@zos/display'
 import { getDeviceInfo } from '@zos/device'
 import { DEFAULT_USER_SETTINGS } from './utils/constants.js'
 import { getLogger } from './utils/logger.js'
-import { logs, logsToPc, LOG_LEVEL, MEMORY_PROBE } from './config.js'
-import { createMemoryProbe } from './utils/memory.js'
+import { logs, logsToPc, LOG_LEVEL } from './config.js'
 
 const logger = getLogger('zhue-app')
 const TTL = 1000 * 5 // 5 seconds
@@ -91,18 +90,6 @@ App(
       this._loadPendingLog()
       this.remoteLog(`app started (log level ${LOG_LEVEL})${this.messaging ? '' : ', no messaging object: shake timeout left at 5 s'}`)
       this._watchScreen()
-      if (MEMORY_PROBE) this._probe = createMemoryProbe()
-      this.memProbe('app start', { withPerf: true })
-    },
-
-    // Memory test (config.js MEMORY_PROBE, TEMPORARY): first the card's lines
-    // kept in its file since, then the whole memory now; trace lines
-    memProbe(where, opts) {
-      const probe = this._probe
-      if (!probe) return
-      for (const l of probe.take()) this.devLog(`[mem] ${l} (from the card's file)`)
-      const l = probe.line('app', where, opts)
-      if (l) this.devLog(`[mem] ${l}`)
     },
 
     // The screen going off and on, with the page shown and how long it had
@@ -616,9 +603,6 @@ App(
 
     onDestroy(options) {
       logger.debug('Hue On-Off App Destroyed - Cleaning up...')
-      // Memory test: when it comes (at the exit, or only at the next start
-      // with the card) and what was still loaded
-      this.memProbe('app close', { withPerf: true })
       if (this._screen && this._screenCb) {
         try { this._screen.offChange(this._screenCb) } catch (e) {}
       }

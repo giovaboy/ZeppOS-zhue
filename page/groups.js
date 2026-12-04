@@ -59,15 +59,11 @@ Page(
 
     build() {
       keepScreenOn('groups')
-      // Memory test (config.js MEMORY_PROBE, TEMPORARY): index still under it?
-      app.memProbe('groups shown')
 
       // Setup gesture di uscita
       onGesture({
         callback: (event) => {
           if (event === GESTURE_RIGHT) {
-            // Memory test: the exit's time, against "app close"
-            app.memProbe('exit (groups, swipe)')
             exit()
           }
           return true
@@ -79,7 +75,7 @@ Page(
       // the app (this page is the app's first after the start)
       this._keys = bindKeyNav({
         getItems: () => (this._nav && this._nav.items) || [],
-        onBack: () => { app.memProbe('exit (groups, BACK key)'); exit() },
+        onBack: () => exit(),
         label: 'groups'
       })
 

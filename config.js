@@ -14,7 +14,7 @@ export const DEV = false
 //   'off'   PUBLIC RELEASES: nothing is logged, no line goes to the phone, and
 //           the settings page has no Logs box. A user with a problem reports
 //           it; one willing to help gets a test build with the logs on
-export const LOG_LEVEL = 'trace'
+export const LOG_LEVEL = 'off'
 
 const LEVELS = { trace: 0, info: 1, warn: 2, off: 3 }
 
@@ -31,14 +31,6 @@ export const logsEnabled = () => LOG_LEVEL !== 'off'
 // with 'off'). Never in a build for the store: false there
 export const LOG_TO_PC = true
 export const logsToPc = () => LOG_TO_PC && logsEnabled()
-
-// TEMPORARY (memory test, 2026-12-04): the whole of getPerformance('memory')
-// at the app's start and close, the first pages shown and closed, the exit
-// from the groups page, and in the shortcut card (module loaded, build,
-// onResume, onPause, onDestroy, with their times in ms). Trace lines; the
-// card's wait in a file until the app's next probe (utils/memory.js
-// createMemoryProbe). Off, then removed, once the test is over
-export const MEMORY_PROBE = true
 
 // The bridge's address in the Logs box, and the phone's console: developer
 // builds with trace only. The bridge key (hue_username): never, in any build

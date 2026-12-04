@@ -78,8 +78,6 @@ Page(
     },
 
     build() {
-      // Memory test (config.js MEMORY_PROBE, TEMPORARY): opened from the card
-      getApp().memProbe('quick-toggle shown')
       this.renderUI()
       if (this.state.status === 'working') this.doToggle()
       else this.goBackAfterDelay(ERROR_MS)
@@ -258,7 +256,6 @@ Page(
     onDestroy() {
       if (this._noAnswer) { clearTimeout(this._noAnswer); this._noAnswer = null }
       this.clearAllWidgets()
-      getApp().memProbe('quick-toggle closed')
     }
   }))
 )

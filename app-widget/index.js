@@ -6,16 +6,8 @@ import { px } from '@zos/utils'
 import { getText } from '@zos/i18n'
 import { COLORS, MAX_WIDGET_SHORTCUTS, WIDGET_SHORTCUTS_KEY, DEFAULT_WIDGET_SHORTCUTS, lightIconName, ICON_IMAGE_SIZE, CARD_STATE_FRESH_MS, getGroupIconPath, btnPressColor } from '../utils/constants'
 import { getLogger } from '../utils/logger.js'
-import { MEMORY_PROBE } from '../config.js'
-import { createMemoryProbe } from '../utils/memory.js'
 
 const logger = getLogger('zhue-app-widget')
-
-// Memory test (config.js MEMORY_PROBE, TEMPORARY): the card can't reach the
-// phone, its lines wait in a file the app sends at its next probe
-const probe = MEMORY_PROBE ? createMemoryProbe() : null
-const cardProbe = (where, opts) => { if (probe) probe.keep(probe.line('card', where, opts)) }
-cardProbe('module loaded')
 let { w: WIDGET_W, radius: WIDGET_RADIUS } = getAppWidgetSize()
 
 // Layout constants
@@ -134,41 +126,24 @@ AppWidget({
 
   build() {
     logger.debug('Widget build')
-    const t0 = Date.now()
     recalculateLayout()
 
     // Load shortcuts from device localStorage
-    const tRead = Date.now()
     const key = this.loadShortcuts()
-    const readMs = Date.now() - tRead
 
     logger.debug('Configured shortcuts:', this.state.configuredShortcuts.length)
 
     // Render UI
-    const tDraw = Date.now()
     this.draw(key)
-    if (probe) cardProbe(`build in ${Date.now() - t0}ms (localStorage read ${readMs}ms, draw ${Date.now() - tDraw}ms, ${cardWidgets.length} widgets, ${this.state.configuredShortcuts.length} shortcuts)`, { withPerf: true })
   },
 
   // The entries again (the app may have changed them, or their states): drawn
   // again only if what the card shows changed
   onResume() {
     logger.debug('Widget onResume')
-    const t0 = Date.now()
     const key = this.loadShortcuts()
-    const readMs = Date.now() - t0
-    if (key === drawnKey && cardWidgets.length) {
-      if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (localStorage read ${readMs}ms, unchanged: not drawn again, ${cardWidgets.length} widgets)`)
-      return
-    }
-    const tDraw = Date.now()
+    if (key === drawnKey && cardWidgets.length) return
     this.draw(key)
-    if (probe) cardProbe(`onResume in ${Date.now() - t0}ms (localStorage read ${readMs}ms, changed: draw ${Date.now() - tDraw}ms with the clearing, ${cardWidgets.length} widgets)`)
-  },
-
-  // Memory test only (config.js MEMORY_PROBE, TEMPORARY)
-  onPause() {
-    cardProbe('onPause')
   },
 
   // Everything deleted and drawn again for `key` (drawKey)
@@ -420,6 +395,5 @@ AppWidget({
     this.clearAllWidgets()
     // Built again, the card draws in full
     drawnKey = ''
-    cardProbe('onDestroy')
   }
 })
