@@ -107,6 +107,25 @@ let drawnKey = ''
 // older, it shows as unknown
 const isFresh = (s, now) => typeof s.at === 'number' && now - s.at < CARD_STATE_FRESH_MS
 
+// What the card shows of its entries, and what their taps send: for each,
+// its kind and id, name, icon, and state (on in a color, off, unknown: an
+// old state turns unknown with time alone). Not the stored text: the app
+// confirms unchanged states by writing their time again, and the first show
+// after using the app drew the same card again (163 ms)
+function drawKey(entries) {
+  const now = Date.now()
+  return JSON.stringify(entries.map((s) => {
+    const fresh = isFresh(s, now)
+    const state = fresh && s.ison === true ? `on ${s.color}` : fresh && s.ison === false ? 'off' : '?'
+    return [s.kind || 'light', s.lightId ?? s.groupId, s.name || s.lightName || '', tileIcon(s), state]
+  }))
+}
+
+// A tile's icon: a light's model's, a group's room / zone class's
+function tileIcon(s) {
+  return s.kind === 'group' ? getGroupIconPath(s.groupClass || 'Other') : `icons/${lightIconName(s)}.png`
+}
+
 AppWidget({
   state: {
     shortcuts: [...DEFAULT_WIDGET_SHORTCUTS],
@@ -164,8 +183,7 @@ AppWidget({
   },
 
   // The entries from localStorage into state (none stored: an empty card),
-  // and what the card shows of them: the stored text, and which entries'
-  // states are still fresh (one turns unknown with time alone)
+  // and what the card shows of them (drawKey)
   loadShortcuts() {
     let stored = null
     try {
@@ -187,8 +205,7 @@ AppWidget({
     }
     // A light (lightId) or a group (kind 'group', groupId); empty slots have neither
     this.state.configuredShortcuts = this.state.shortcuts.filter(s => s && (s.lightId != null || s.groupId != null))
-    const now = Date.now()
-    return `${stored || ''}|${this.state.configuredShortcuts.map((s) => (isFresh(s, now) ? 1 : 0)).join('')}`
+    return drawKey(this.state.configuredShortcuts)
   },
 
   calculateWidgetHeight() {
@@ -326,7 +343,7 @@ AppWidget({
       x: ix, y: iy, w: size, h: size,
       auto_scale: size !== ICON_IMAGE_SIZE,
       // A light: its model's icon; a group: its room / zone class's
-      src: shortcut.kind === 'group' ? getGroupIconPath(shortcut.groupClass || 'Other') : `icons/${lightIconName(shortcut)}.png`
+      src: tileIcon(shortcut)
     }))
     if (isOn || isOff) {
       passThrough(this.createTrackedWidget(widget.STROKE_RECT, {
