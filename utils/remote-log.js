@@ -1,44 +1,45 @@
 // Lines for the phone's Logs box, written from pages and their modules. They go
-// through the app (app.js "Remote log"): its queue outlives the page, and the
-// phone scrubs every line (app-side/log.js) before storing it.
+// through the app (zeppos-logs, app.js remoteLogApp): its queue outlives the
+// page, and the phone scrubs every line (app-side/log.js) before storing it.
 // Shared rule: ../_shared/zeppos-ai-doc/logging.md
 //
 // Never put in a line: the bridge key or the bridge's address. Say what
 // happened with numbers (time, size, count, memory). Guard costly lines
 // (memory, sizes) with LOG_TRACE so they cost nothing in other builds.
-import { logs } from '../config.js'
-import { getLogger } from './logger.js'
+import { pageLogs, devLog, warnLog } from 'zeppos-logs/watch-page'
+import { LOGS, logs } from '../config.js'
 import { errorText } from './log-text.js'
 import { memoryUsage } from './memory.js'
 
-const logger = getLogger('zhue')
+// devLog: diagnostics (trace); infoLog: the main events (info); warnLog: a
+// problem, marked "! " (every build but public releases)
+export { devLog, infoLog, warnLog } from 'zeppos-logs/watch-page'
 
 export const LOG_TRACE = logs('trace')
-export const LOG_INFO = logs('info')
+
+// What a page shows, for its "> page <name> ..." line (info): ids only, not
+// the names of the user's rooms and lights
+function describe(params) {
+  if (!params || params === 'undefined' || params === 'null') return ''
+  let p = params
+  try { p = typeof params === 'string' ? JSON.parse(params) : params } catch (e) { return '' }
+  if (!p || typeof p !== 'object') return ''
+  const parts = []
+  if (p.groupId !== undefined) parts.push(`${p.groupType || p.kind || 'group'} ${p.groupId}`)
+  if (p.lightId !== undefined) parts.push(`light ${p.lightId}`)
+  if (p.initialMode) parts.push(`mode ${p.initialMode}`)
+  return parts.join(' ')
+}
+
+// Every page (each page bundle has its own copy of ZML's BasePage: this
+// module, imported by every page, registers the mixin in each): the page
+// opened at info, the app told of the page change (the answer to a log
+// batch in flight is lost there: it goes again), the waiting lines sent a
+// second after it opens. Nothing with LOG_LEVEL 'off'
+pageLogs(LOGS).register({ describe })
 
 function app() {
   try { return getApp() } catch (e) { return null }
-}
-
-// Diagnostics (trace builds)
-export function devLog(msg) {
-  const a = app()
-  if (a && a.devLog) a.devLog(msg)
-  else logger.debug(msg)
-}
-
-// The main events (info and trace builds)
-export function infoLog(msg) {
-  const a = app()
-  if (a && a.remoteLog) a.remoteLog(msg)
-  else logger.info(msg)
-}
-
-// A problem: in every build but public releases
-export function warnLog(msg) {
-  const a = app()
-  if (a && a.warnLog) a.warnLog(msg)
-  else logger.warn(msg)
 }
 
 // A page whose opening, build time, requests to the phone and closing reach
@@ -49,6 +50,8 @@ export function warnLog(msg) {
 // returned untouched.
 export function loggedPage(name, options) {
   if (!logs('warn')) return options
+  // For the "> page" line (zeppos-logs' mixin reads this.name)
+  if (!options.name) options.name = name
 
   const request = options.request
   if (typeof request === 'function') {
@@ -80,10 +83,7 @@ export function loggedPage(name, options) {
   const build = options.build
   options.build = function (...args) {
     this._logOpenedAt = Date.now()
-    // Answers to the log batches sent before this page are lost (app.js
-    // pageChanged): they go again with this page's first line
     const a = app()
-    if (a && a.pageChanged) a.pageChanged()
     // For the screen's lines (app.js _watchScreen)
     if (a && a.globalData) { a.globalData.pageName = name; a.globalData.pageShownAt = Date.now() }
     const t0 = Date.now()

@@ -1,8 +1,9 @@
 import { BaseSideService, settingsLib } from '@zeppos/zml/base-side'
 import { DEFAULT_USER_SETTINGS, HUE_RANGE, SAT_RANGE, BRI_RANGE, PRESET_TYPES, xyBriToRgb } from '../utils/constants.js'
 import { DEMO_DATA } from './demo-data.js'
-import { logs, logsPrivate, logsEnabled, logsToPc, LOG_LEVEL } from '../config.js'
-import { LOG_KEY, LOG_MAX, LOG_SINK_KEY, LOG_SINK_APP, LOG_SINK_DEVICE_KEY, scrubLog, requestForLog } from './log.js'
+import { createSideLog } from 'zeppos-logs/side'
+import { logs, logsPrivate, LOGS, LOG_LEVEL } from '../config.js'
+import { LOG_SINK_APP, scrubLog, requestForLog } from './log.js'
 import { errorText, sizeText } from '../utils/log-text.js'
 
 const BRIDGE_IP_KEY = 'hue_bridge_ip'
@@ -14,11 +15,11 @@ const DISPLAY_ORDER = 'hue_display_order'
 const DEFAULT_TAB = 'default_tab'
 const FAVORITE_COLORS = 'hue_favorite_colors'
 
-// ── Logs box (shared rule: ../_shared/zeppos-ai-doc/logging.md) ──
+// ── Logs box (zeppos-logs; shared rule: ../_shared/zeppos-ai-doc/logging.md) ──
 // Three levels (config.js LOG_LEVEL): vlog (trace: diagnostics), plog (info:
-// the main events), wlog (problems; none with 'off'). The watch's [w] lines
-// come already filtered by the watch. Every line is scrubbed
-// (app-side/log.js): the bridge key, and addresses unless DEV.
+// the main events), wlog (problems, marked "! "; none with 'off'). The
+// watch's [w] lines come already filtered by the watch. Every line is
+// scrubbed (app-side/log.js): the bridge key, and addresses unless DEV.
 
 // The phone's console: developer builds only. Its lines used to carry the
 // bridge key (pairing answer, config dumps)
@@ -34,137 +35,23 @@ function currentSecrets() {
   return Array.from(knownSecrets).sort((a, b) => b.length - a.length)
 }
 
-// The watch marks the lines it saved at close and sends again at its next
-// start; the batch it was sending at close has usually arrived already
-const FROM_LAST_RUN = ' (from the last run)'
+// The service, for the log's pushes to the watch (Detailed logs, Mark)
+let service = null
 
-// One write of the store for all of `msgs` (a batch of watch lines would
-// rewrite the whole 200-line store once per line otherwise)
-function writeLines(msgs) {
-  try {
-    // Public releases (LOG_LEVEL 'off'): nothing is stored
-    if (!msgs.length || !logsEnabled()) return
-    const now = new Date()
-    const ts = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, '0')}`
-    const s = currentSecrets()
-    const raw = settingsLib.getItem(LOG_KEY)
-    const lines = raw ? JSON.parse(raw) : []
-    // What is stored, without the phone's time, to skip a line from the last
-    // run that already arrived (no duplicates, no line lost)
-    let seen = null
-    for (const msg of msgs) {
-      if (msg.endsWith(FROM_LAST_RUN)) {
-        if (!seen) seen = new Set(lines.map((l) => l.slice(l.indexOf(' ') + 1)))
-        if (seen.has(scrubLog(msg.slice(0, -FROM_LAST_RUN.length), s))) continue
-      }
-      const line = `${ts} ${scrubLog(msg, s)}`
-      if (logsPrivate()) console.log(line)
-      lines.push(line)
-      toPc(line)
-    }
-    if (lines.length > LOG_MAX) lines.splice(0, lines.length - LOG_MAX)
-    settingsLib.setItem(LOG_KEY, JSON.stringify(lines))
-  } catch (e) { /* never throw from the logger */ }
-}
-
-// ── Lines to the PC (shared rule, logging.md "Lines to the PC"; config.js
-// LOG_TO_PC): with an address in LOG_SINK_KEY, each line stored goes to it as
-// well, as it is in the box (scrubbed, with the phone's time), one POST at a
-// time, to <address>/zhue-<watch>. Lines the PC didn't take wait for the next
-// POST (the last LOG_MAX); the box says once when the PC stops taking them
-// and once when it takes them again
-const sink = { waiting: [], sending: false, failing: false }
-
-function sinkUrl() {
-  if (!logsToPc()) return ''
-  const url = String(settingsLib.getItem(LOG_SINK_KEY) || '').trim().replace(/\/+$/, '')
-  return /^https?:\/\/\S+$/i.test(url) ? url : ''
-}
-
-function toPc(line) {
-  if (!sinkUrl()) { sink.waiting = []; return }
-  sink.waiting.push(line)
-  if (sink.waiting.length > LOG_MAX) sink.waiting.splice(0, sink.waiting.length - LOG_MAX)
-  // Once the batch being stored (writeLines) is all there: one POST for it
-  setTimeout(sendToPc, 0)
-}
-
-async function sendToPc() {
-  const url = sinkUrl()
-  if (sink.sending || !url || !sink.waiting.length) return
-  const lines = sink.waiting.splice(0)
-  sink.sending = true
-  const t0 = Date.now()
-  let why = ''
-  try {
-    const device = settingsLib.getItem(LOG_SINK_DEVICE_KEY)
-    const res = await fetch({
-      url: `${url}/${LOG_SINK_APP}${device ? `-${device}` : ''}`,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lines })
-    })
-    const status = res && res.status
-    if (!(status >= 200 && status < 300)) why = `HTTP ${status}`
-  } catch (e) { why = errorText(e) }
-  sink.sending = false
-  if (!why) {
-    if (sink.failing) { sink.failing = false; writeLog(`[log] the PC takes the lines again (${lines.length} sent)`) }
-    sendToPc()
-    return
-  }
-  sink.waiting.unshift(...lines)
-  if (sink.waiting.length > LOG_MAX) sink.waiting.splice(0, sink.waiting.length - LOG_MAX)
-  if (!sink.failing) {
-    sink.failing = true
-    writeLog(`[log] the PC didn't take ${lines.length} lines after ${Date.now() - t0}ms: ${why}; they go with the next ones`)
-  }
-}
-
-// The PC's address set in the settings page: the box so far goes first, then
-// every new line
-function pcAddressChanged() {
-  sink.failing = false
-  if (!sinkUrl()) { sink.waiting = []; writeLog('[log] lines to the PC: off'); return }
-  let stored = []
-  try { stored = JSON.parse(settingsLib.getItem(LOG_KEY) || '[]') || [] } catch (e) {}
-  sink.waiting = stored.slice(-LOG_MAX)
-  writeLog(`[log] lines to the PC: on, the box's ${stored.length} lines first`)
-}
-
-// The watch the lines come from (app.js _deviceTag): its file on the PC from
-// now on
-function noteWatch(device) {
-  if (!logsToPc() || !/^[a-z0-9-]{1,34}$/.test(device || '')) return
-  if (device !== settingsLib.getItem(LOG_SINK_DEVICE_KEY)) settingsLib.setItem(LOG_SINK_DEVICE_KEY, device)
-}
-// The watch sends its lines as [run, number, text] and sends a batch again
-// when its answer doesn't come back (answers are lost across a page change):
-// the highest number stored per run of the watch app says which ones are new.
-// After a restart of this service the text check of writeLines() is left
-// (lines "from the last run")
-const storedWatchSeq = new Map()
-function freshWatchLines(entries) {
-  // Lines already stored come again at every page change (the watch never
-  // gets the answer there): skipped without a word. A gap in the numbers is
-  // what matters: lines the watch dropped (its queue keeps 100)
-  const fresh = []
-  for (const entry of [].concat(entries)) {
-    if (!Array.isArray(entry) || entry.length !== 3) continue
-    const [run, seq, text] = entry
-    const last = storedWatchSeq.get(run)
-    if (last !== undefined && seq <= last) continue
-    if (last !== undefined && seq > last + 1) fresh.push(`[log] ${seq - last - 1} watch lines missing before this one (dropped on the watch)`)
-    storedWatchSeq.set(run, seq)
-    fresh.push(`[w] ${text}`)
-  }
-  return fresh
-}
-
-const writeLog = (msg) => writeLines([msg])
-const plog = (msg) => { if (logs('info')) writeLog(msg) }
-const wlog = (msg) => { if (logs('warn')) writeLog(msg) }
-const vlog = (msg) => { if (logs('trace')) writeLog(msg) }
+// The lines in settings storage for the settings page (app_log, the last
+// 200), the watch's lines stored once each, lines to the PC, Detailed logs
+// and Mark. Made here, not in onInit: the bridge manager below logs too
+const sideLog = createSideLog({
+  config: LOGS,
+  settings: settingsLib,
+  call: (data) => { if (service) service.call(data) },
+  app: LOG_SINK_APP,
+  secrets: currentSecrets,
+  scrub: scrubLog,
+  // The phone's console: developer builds with trace only (logsPrivate)
+  console: (line) => console.log(line),
+})
+const { plog, wlog, vlog } = sideLog
 
 // The errors in a v1 answer: the bridge answers HTTP 200 with
 // [{ error: { type, address, description } }] when it refuses something
@@ -1689,8 +1576,10 @@ AppSideService(
   BaseSideService({
     onInit() {
       clog('App side service initializing...')
-      // A release build after a test one: the lines it left are dropped
-      if (!logsEnabled() && settingsLib.getItem(LOG_KEY)) settingsLib.removeItem(LOG_KEY)
+      service = this
+      // The log first ("Detailed logs" as set in the settings page; with
+      // 'off', the lines a test build left in storage go)
+      sideLog.init()
       plog(`phone service started (log level ${LOG_LEVEL}): bridge ${hueBridge.bridgeIp ? 'set' : 'not set'}, key ${hueBridge.username ? 'set' : 'not set'}, demo ${hueBridge.demo ? 'on' : 'off'}`)
     },
 
@@ -1708,8 +1597,10 @@ AppSideService(
       // The Logs box's own writes: no line about them (each line would
       // write the store again). Keys 'ui_*' are the settings page's own
       // (its two-tap confirms): nothing to do here
-      if (key === LOG_KEY || key === LOG_SINK_DEVICE_KEY || String(key).startsWith('ui_')) return
-      if (key === LOG_SINK_KEY) { if (logsToPc()) pcAddressChanged(); return }
+      // The log's own settings (Detailed logs, Mark, the PC's address) are
+      // handled by the log; its other keys need nothing here
+      if (sideLog.onSettingsChange({ key, newValue, oldValue })) return
+      if (Object.values(sideLog.keys).includes(key) || String(key).startsWith('ui_')) return
       clog('Settings changed:', key)
       // Values stay out: the bridge key and address are among them
       if (key === DEMO_MODE) plog(`[settings] demo mode ${newValue === 'true' || newValue === true ? 'on' : 'off'}`)
@@ -1770,9 +1661,7 @@ AppSideService(
     onRequest(req, reply) {
       // The watch's lines for the Logs box: stored, never logged themselves
       if (req.method === 'debug.deviceLog') {
-        noteWatch(req.params && req.params.device)
-        writeLines(freshWatchLines((req.params && req.params.entries) || []))
-        reply(null, {})
+        reply(null, sideLog.onDeviceLog(req.params || {}))
         return
       }
 
@@ -1804,6 +1693,8 @@ AppSideService(
           break
 
         case 'START':
+          // Detailed logs, told to the watch at each of its starts
+          setTimeout(() => sideLog.pushLevel(), 0)
           this.handleStart(req, res)
           break
 

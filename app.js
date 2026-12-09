@@ -1,12 +1,10 @@
 import { BaseApp } from '@zeppos/zml/base-app'
-import { writeFileSync, readFileSync, statSync, rmSync } from '@zos/fs'
-import { log } from '@zos/utils'
 import { Screen } from '@zos/sensor'
 import { resetDropWristScreenOff, resetPalmScreenOff } from '@zos/display'
-import { getDeviceInfo } from '@zos/device'
 import { DEFAULT_USER_SETTINGS } from './utils/constants.js'
 import { getLogger } from './utils/logger.js'
-import { logs, logsToPc, LOG_LEVEL } from './config.js'
+import { LOGS, LOG_LEVEL, buildLogs } from './config.js'
+import { remoteLogApp } from 'zeppos-logs/watch-app'
 
 const logger = getLogger('zhue-app')
 const TTL = 1000 * 5 // 5 seconds
@@ -15,31 +13,11 @@ const TTL = 1000 * 5 // 5 seconds
 // page waited for it until closed, a power tap queued behind it)
 const IN_FLIGHT_MAX_MS = 5000
 
-// ── Remote log (shared rule: ../_shared/zeppos-ai-doc/logging.md) ──
-// The remote log's own console: @zos/utils directly, so app.js's own methods
-// don't call a module function shared with the pages (field-notes.md,
-// "app.js and undefined names")
-const remoteConsole = log.getLogger('zhue-remote')
-// Log levels of this build (config.js LOG_LEVEL), read once
-const LOG_TRACE = logs('trace')
-const LOG_INFO = logs('info')
-// false only with LOG_LEVEL 'off' (public releases): no line leaves the watch
-const LOG_WARN = logs('warn')
-// Lines to the PC (config.js LOG_TO_PC): the batches name the watch
-const LOG_PC = logsToPc()
-// Watch lines waiting at most for the phone (the oldest are dropped)
-const REMOTE_LOG_MAX = 100
-// A batch unanswered this long is taken as lost: its lines go again. ZML
-// hands an answer to its request through @zos/app's message bus, and an
-// answer arriving after a page change was lost: the watch lines stopped after
-// index → groups until the app closed (zhue, 2026-11-02, watch round trips
-// 1.2–2.4 s). The phone skips lines it already stored (by run and number),
-// so sending again early costs nothing
-const REMOTE_LOG_LOST_MS = 10000
-// This run of the app, to number its lines: [run, seq, text] reach the phone
-const REMOTE_LOG_RUN = Date.now().toString(36)
-// Lines still waiting when the app closes: sent at the next start
-const PENDING_LOG_FILE = 'pending_log.json'
+// Trace lines in app.js's own code: the build's level, raised by "Detailed
+// logs" in the phone's settings page (zeppos-logs onLevel). A variable here,
+// not a call: app.js's own methods don't call a module function shared with
+// the pages (field-notes.md, "app.js and undefined names")
+let LOG_TRACE = buildLogs('trace')
 
 // Before each request ZML shakes hands with the phone, 5 s by default: with
 // the phone busy, requests failed with "shake timeout". 20 s worked in zeppamp
@@ -55,6 +33,19 @@ const REQUEST_TIMEOUT_MS = 15000
 
 App(
   BaseApp({
+    // The Logs box (zeppos-logs: remoteLog / warnLog / devLog, flushLog,
+    // logCall, logStart / logClose). Lines wait and go to the phone at quiet
+    // moments: a problem at once, a second after a page opens, 40 waiting or
+    // the oldest 30 s old, the phone's Mark. Each is numbered and the phone
+    // stores it once (a batch in flight across a page change goes again);
+    // those left at close go at the next start
+    ...remoteLogApp({
+      config: LOGS,
+      pendingFile: 'pending_log.json',
+      onLevel: (trace) => { LOG_TRACE = trace },
+      name: 'zhue-remote',
+    }),
+
     globalData: {
       groupsData: {
         rooms: [],
@@ -87,9 +78,16 @@ App(
         this.messaging.shakeTimeout = SHAKE_TIMEOUT_MS
         this.messaging.requestTimeout = REQUEST_TIMEOUT_MS
       }
-      this._loadPendingLog()
+      // The log first ("Detailed logs" as left at the last start; the lines
+      // the last run left)
+      this.logStart()
       this.remoteLog(`app started (log level ${LOG_LEVEL})${this.messaging ? '' : ', no messaging object: shake timeout left at 5 s'}`)
       this._watchScreen()
+    },
+
+    // The phone's pushes: the log's (Detailed logs, Mark's flush) only
+    onCall(msg) {
+      this.logCall(msg)
     },
 
     // The screen going off and on, with the page shown and how long it had
@@ -97,7 +95,7 @@ App(
     // the log said nothing. ~60 s after the page opened (setPageBrightTime)
     // is its timeout; anything else, a lowered wrist or a covering palm
     _watchScreen() {
-      if (!LOG_INFO) return
+      if (!this.logOn('info')) return
       try {
         const screen = new Screen()
         this._screenCb = () => {
@@ -112,136 +110,6 @@ App(
       } catch (e) {
         this.warnLog(`[screen] no screen sensor: ${e && e.message ? e.message : e}`)
       }
-    },
-
-    // ── Remote log ───────────────────────────────────────────
-    // Watch lines sent to the phone's Logs box (settings page, [w] prefix).
-    // Three levels: devLog (trace: diagnostics), remoteLog (info: main
-    // events), warnLog (problems; none with 'off'). Pages reach them through
-    // utils/remote-log.js.
-
-    remoteLog(msg) {
-      if (LOG_INFO) this._sendLog(msg)
-      else if (LOG_WARN) remoteConsole.log(msg)
-    },
-
-    warnLog(msg) {
-      if (LOG_WARN) this._sendLog(msg)
-    },
-
-    devLog(msg) {
-      if (LOG_TRACE) this._sendLog(msg)
-      else if (LOG_WARN) remoteConsole.log(msg)
-    },
-
-    // Lines carry the watch time (its clock runs ~2 s behind the phone's).
-    // If the phone can't be reached they wait (up to REMOTE_LOG_MAX) and go
-    // with the next line.
-    _sendLog(msg) {
-      this._queueLog(msg)
-      this._flushRemoteLog()
-    },
-
-    // Each line is [run, number, text]: the phone stores a number once
-    _queueLog(msg) {
-      remoteConsole.log(`[remote] ${msg}`)
-      const queue = this._remoteLog || (this._remoteLog = [])
-      this._remoteLogSeq = (this._remoteLogSeq || 0) + 1
-      queue.push([REMOTE_LOG_RUN, this._remoteLogSeq, `${new Date().toTimeString().slice(0, 8)} ${msg}`])
-      if (queue.length > REMOTE_LOG_MAX) queue.splice(0, queue.length - REMOTE_LOG_MAX)
-    },
-
-    // One batch at a time; a batch whose request never settles is taken as
-    // lost after REMOTE_LOG_LOST_MS (checked on the next line: a timer would
-    // die with the page that started it)
-    // A page was built (utils/remote-log.js loggedPage): the answer to a
-    // batch sent before it won't come. Seen on the device: 5 of 5 batches in
-    // flight across a page change got no answer, though the phone had stored
-    // them; waiting for REMOTE_LOG_LOST_MS held the lines up to 34 s
-    pageChanged() {
-      this._remoteLogPageAt = Date.now()
-    },
-
-    _flushRemoteLog() {
-      const sending = this._remoteLogSending
-      const pageChanged = sending && this._remoteLogPageAt && sending.at < this._remoteLogPageAt
-      if (sending && (pageChanged || Date.now() - sending.at > REMOTE_LOG_LOST_MS)) {
-        this._remoteLog.unshift(...sending.lines)
-        this._remoteLogSending = null
-        if (pageChanged) {
-          // Expected at every page change (the phone always had the lines):
-          // counted, said once at close, not a line each
-          this._remoteLogResent = (this._remoteLogResent || 0) + 1
-        } else if (LOG_TRACE) {
-          // No page change: the link itself didn't answer
-          this._queueLog(`[log] a batch of ${sending.lines.length} lines got no answer in ${((Date.now() - sending.at) / 1000).toFixed(1)}s without a page change: sent again`)
-        }
-      }
-      if (this._remoteLogSending || !this._remoteLog || !this._remoteLog.length) return
-      const lines = this._remoteLog.splice(0)
-      const batch = { lines, at: Date.now() }
-      this._remoteLogSending = batch
-      let sent
-      const params = { entries: lines }
-      if (LOG_PC) params.device = this._deviceTag()
-      try { sent = this.request({ method: 'debug.deviceLog', params }) } catch (e) { sent = Promise.reject(e) }
-      Promise.resolve(sent).then(
-        () => { if (this._remoteLogSending === batch) { this._remoteLogSending = null; this._flushRemoteLog() } },
-        () => { if (this._remoteLogSending === batch) { this._remoteLogSending = null; this._remoteLog.unshift(...lines) } },
-      )
-    },
-
-    // Lines to the PC (config.js LOG_TO_PC): which watch they come from, for
-    // the PC to keep one file per watch: its model and the end of its uuid
-    // (getDeviceInfo; the uuid from API 4.2, the model alone before), e.g.
-    // amazfit-cheetah-2-ultra-a1b2c3. Only the file's name: the uuid isn't
-    // logged
-    _deviceTag() {
-      if (this._devTag === undefined) {
-        let tag = ''
-        try {
-          const info = getDeviceInfo() || {}
-          const model = String(info.deviceName ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
-          const id = String(info.uuid || '').replace(/[^A-Za-z0-9]/g, '').slice(-6).toLowerCase()
-          tag = [model, id].filter(Boolean).join('-')
-        } catch (e) {}
-        this._devTag = tag
-      }
-      return this._devTag
-    },
-
-    // The lines not confirmed by the phone (waiting, or in a batch still
-    // unanswered) go to a small file at close; the phone skips the ones it
-    // already has (by run and number, or by text if it restarted since)...
-    _savePendingLog() {
-      try {
-        const sending = this._remoteLogSending
-        const lines = [].concat(sending ? sending.lines : [], this._remoteLog || [])
-        if (!lines.length) return
-        writeFileSync({
-          path: PENDING_LOG_FILE,
-          data: JSON.stringify(lines.slice(-REMOTE_LOG_MAX)),
-          options: { encoding: 'utf8' },
-        })
-      } catch (e) { /* never throw from the logger */ }
-    },
-
-    // ...and are queued again at the next start, marked as from before
-    _loadPendingLog() {
-      try {
-        if (!statSync({ path: PENDING_LOG_FILE })) return
-        // A release build after a test one: the lines it left are dropped
-        if (!LOG_WARN) { rmSync({ path: PENDING_LOG_FILE }); return }
-        const text = readFileSync({ path: PENDING_LOG_FILE, options: { encoding: 'utf8' } })
-        rmSync({ path: PENDING_LOG_FILE })
-        const lines = JSON.parse(text || '[]')
-        if (Array.isArray(lines) && lines.length) {
-          this._remoteLog = lines
-            .filter((l) => Array.isArray(l) && l.length === 3)
-            .map(([run, seq, t]) => [run, seq, `${t} (from the last run)`])
-            .slice(-REMOTE_LOG_MAX)
-        }
-      } catch (e) { /* never throw from the logger */ }
     },
 
     // ============================================
@@ -609,9 +477,8 @@ App(
       // The pauses of utils/screen.js keepScreenOn
       try { resetDropWristScreenOff() } catch (e) {}
       try { resetPalmScreenOff() } catch (e) {}
-      if (this._remoteLogResent) this.devLog(`[log] ${this._remoteLogResent} log batches sent again after a page change (their answers are lost there)`)
       this.remoteLog('app closed')
-      this._savePendingLog()
+      this.logClose()
       this.clearAllCache()
       logger.debug('Hue On-Off App cleanup completed')
     }

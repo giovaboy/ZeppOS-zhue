@@ -1,5 +1,7 @@
 // Build switches for the whole app: watch, side service, settings page.
-// Shared rule for every ZeppOS project: ../_shared/zeppos-ai-doc/logging.md
+// The Logs box is the zeppos-logs package (github.com/giovaboy/zeppos-logs,
+// its README); shared rule: ../_shared/zeppos-ai-doc/logging.md
+import { createLogConfig } from 'zeppos-logs/config'
 
 // Developer build: the Logs box may show the bridge's address and the phone's
 // console gets the side service's lines. The bridge key is scrubbed in every
@@ -16,23 +18,22 @@ export const DEV = false
 //           it; one willing to help gets a test build with the logs on
 export const LOG_LEVEL = 'off'
 
-const LEVELS = { trace: 0, info: 1, warn: 2, off: 3 }
+// Lines to the PC: the settings page's Logs card takes the PC's address, and
+// the side service sends every line of the Logs box there too
+// (~/projects/coronas-scripts/log-sink.py writes them to
+// ../_shared/device-logs/zhue-<watch>.log); with it, Detailed logs (trace
+// without a rebuild) and Mark. Never in a build for the store: false there,
+// and LOG_LEVEL 'off' turns it off too
+const PC = false
+export const LOG_TO_PC = PC && LOG_LEVEL !== 'off'
 
-// Lines of `level` are logged in this build (none with 'off', warn included)
-export const logs = (level) => LEVELS[level] >= LEVELS[LOG_LEVEL]
+// The log configuration, given to every part of zeppos-logs (config: LOGS):
+// Zeus bundles each part on its own and drops a module none of whose exports
+// it uses, so a setting made by a call here would not reach them all
+export const LOGS = createLogConfig({ level: LOG_LEVEL, dev: DEV, toPc: LOG_TO_PC })
 
-// The Logs box and the watch → phone lines exist in this build
-export const logsEnabled = () => LOG_LEVEL !== 'off'
-
-// Lines to the PC (shared rule, logging.md "Lines to the PC"): the settings
-// page's Logs card takes the PC's address, and the side service sends every
-// line of the Logs box there too (../_shared/tools/log-sink.py writes them to
-// ../_shared/device-logs/zhue-<watch>.log). Only with the Logs box on (not
-// with 'off'). Never in a build for the store: false there
-export const LOG_TO_PC = false
-export const logsToPc = () => LOG_TO_PC && logsEnabled()
-
-// The bridge's address in the Logs box, and the phone's console: developer
-// builds with trace only. The bridge key (hue_username): never, in any build
-// (see app-side/log.js scrubLog)
-export const logsPrivate = () => DEV && logs('trace')
+// logs(level): lines of that level are logged now (Detailed logs included);
+// buildLogs(level): by the build itself; logsPrivate(): the bridge's address
+// and the phone's console, only in developer builds with trace. The bridge
+// key: never, in any build (app-side/log.js scrubLog)
+export const { logs, buildLogs, logsPrivate } = LOGS

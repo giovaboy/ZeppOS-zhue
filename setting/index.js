@@ -1,7 +1,7 @@
 import { gettext } from 'i18n'
 import { DEFAULT_PRESETS, PRESET_TYPES, DEFAULT_USER_SETTINGS, comparePresets } from '../utils/constants'
-import { LOG_KEY, LOG_SINK_KEY } from '../app-side/log.js'
-import { logsEnabled, logsToPc } from '../config.js'
+import { logsSection, readLogLines } from 'zeppos-logs/settings'
+import { LOGS } from '../config.js'
 import { LOGO_SRC, LOGO_WIDTH, LOGO_HEIGHT } from './logo'
 
 // The wordmark's width on the page; its height follows (tools/gen-settings-logo.cjs)
@@ -100,6 +100,17 @@ function choice(text, options, chosen, onPick) {
 
 // The bridge key, shortened: enough to tell two keys apart, not enough to
 // use one from a screenshot of this page
+// The Logs card's texts: zeppos-logs' ids, two of them under this page's
+// older ids in the .po files; the ones not translated (the PC's, Detailed
+// logs, Mark: builds with lines to the PC only) come in English from the
+// package
+const LOG_TEXT_IDS = { LOGS: 'LOGS_TITLE', LOGS_DESCRIPTION: 'LOGS_HINT' }
+function logText(id) {
+  const key = LOG_TEXT_IDS[id] || id
+  const s = gettext(key)
+  return s && s !== key ? s : ''
+}
+
 function maskKey(key) {
   if (!key) return ''
   return key.length > 12 ? `${key.slice(0, 4)}…${key.slice(-4)}` : '…'
@@ -119,8 +130,25 @@ AppSettingsPage({
     } catch (e) { /* the defaults */ }
     const sortedPresets = [...presets].sort(comparePresets)
 
-    let logLines = []
-    try { logLines = JSON.parse(storage.getItem(LOG_KEY) || '[]') } catch (e) { logLines = [] }
+    // ── Logs (zeppos-logs; shared rule, ../_shared/zeppos-ai-doc/logging.md):
+    // the latest watch ([w]) and phone lines, already scrubbed by the side
+    // service, in a box to copy, with Clear; in builds with lines to the PC
+    // also Detailed logs, Mark and the PC's address. Each log write rebuilds
+    // this page while it is open. Empty in public releases (LOG_LEVEL 'off')
+    const logCard = logsSection({
+      config: LOGS,
+      props,
+      t: logText,
+      ui: {
+        title: (text) => title(`${text} (${readLogLines(props).length})`),
+        note: (text, small) => small
+          ? note(text, C.textSecondary, { fontSize: FONT.caption, marginTop: '6px' })
+          : note(text),
+        button: (text, onClick) => column([button(text, 'control', onClick)], { marginTop: '12px' }),
+        colors: { text: C.text, textSecondary: C.textSecondary },
+        fonts: { label: FONT.label, mono: FONT.mono },
+      },
+    })
 
     return View({ style: { background: C.page, padding: '4px 12px 12px', minHeight: '100vh' } }, [Section({}, [
 
@@ -242,42 +270,7 @@ AppSettingsPage({
         note(gettext('DEMO_MODE_DESC'), C.textSecondary, { marginTop: '4px' })
       ]),
 
-      // ── Logs (shared rule, ../_shared/zeppos-ai-doc/logging.md): the latest
-      // watch ([w]) and phone lines, already scrubbed by the side service. A
-      // multi-line TextInput because a Text can't be selected; its changes
-      // are ignored. Each log write rebuilds this page while it is open. Not
-      // built in public releases (config.js LOG_LEVEL 'off')
-      ...(logsEnabled() ? [card([
-        title(`${gettext('LOGS_TITLE')} (${logLines.length})`),
-        note(gettext(logLines.length ? 'LOGS_HINT' : 'LOGS_EMPTY')),
-        ...(logLines.length ? [
-          TextInput({
-            label: gettext('LOGS_COPY'),
-            value: logLines.join('\n'),
-            multiline: true,
-            rows: 8,
-            labelStyle: { fontSize: FONT.caption, color: C.textSecondary, marginTop: '12px' },
-            subStyle: { fontSize: FONT.mono, fontFamily: 'monospace', color: '#000', whiteSpace: 'pre-wrap', maxHeight: '240px', overflow: 'hidden' },
-            onChange: () => {} // read-only: the box is there to be copied
-          }),
-          column([button(gettext('LOGS_CLEAR'), 'control', () => storage.removeItem(LOG_KEY))], { marginTop: '12px' })
-        ] : []),
-        // Every line to the PC as well (../_shared/tools/log-sink.py on it):
-        // its address, http://<LAN address>:8787; empty: off. Developer
-        // builds only (config.js LOG_TO_PC, false for the store): English
-        // only, not translated
-        ...(logsToPc() ? [
-          TextInput({
-            label: 'Send to the PC',
-            value: storage.getItem(LOG_SINK_KEY) || '',
-            placeholder: 'http://192.168.1.20:8787',
-            labelStyle: { fontSize: FONT.caption, color: C.textSecondary, marginTop: '16px' },
-            subStyle: { fontSize: FONT.mono, fontFamily: 'monospace', color: C.text },
-            onChange: (value) => storage.setItem(LOG_SINK_KEY, String(value || '').trim())
-          }),
-          note('The lines in the box, then every new one, also go to this address while the phone runs the app (log-sink.py on the PC). Empty: off.', C.textSecondary, { fontSize: FONT.caption, marginTop: '6px' })
-        ] : [])
-      ])] : []),
+      ...(logCard.length ? [card(logCard)] : []),
 
       // ── Footer
       View({ style: { marginTop: '24px', marginBottom: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' } }, [
